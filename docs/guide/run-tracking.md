@@ -153,7 +153,7 @@ Three hooks fire on `nitroApp.hooks`. Their types are added to `NitroRuntimeHook
 | Hook | Payload | Fires |
 |---|---|---|
 | `task:run:start` | `{ run }` | when a run opens |
-| `task:run:attempt-failed` | `{ run, attempt, error, retryInMs }` | after an attempt fails and another will follow, before the retry delay |
+| `task:run:attempt-failed` | `{ run, attempt, error, retryInMs, deadline }` | after an attempt fails and another will follow, before the retry delay; `deadline` is set under a [retry policy](./retries.md), null otherwise |
 | `task:run:finish` | `{ run, status, result, error, durationMs }` | when a run closes |
 
 In `task:run:finish`, `result` is the handler's raw return value (`undefined` on failure), and `error` is the error the run rethrew (`undefined` on success).

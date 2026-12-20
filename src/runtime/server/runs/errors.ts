@@ -38,6 +38,20 @@ export class TaskTimeoutError extends Error {
     }
 }
 
+/**
+ * Fails a run that waited on its retry gate until its deadline without the
+ * gate closing. `cause` is the gate's last error, the real reason.
+ */
+export class TaskRetryGateTimeoutError extends Error {
+    readonly taskName: string;
+
+    constructor(taskName: string, cause: unknown) {
+        super(`Task "${taskName}" waited on its retry gate until its deadline.`, { cause });
+        this.name = "TaskRetryGateTimeoutError";
+        this.taskName = taskName;
+    }
+}
+
 /** Thrown when the run API is used before nuxt-task's server plugin ran. */
 export class TaskRuntimeNotReadyError extends Error {
     constructor() {

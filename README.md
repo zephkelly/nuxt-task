@@ -129,6 +129,24 @@ The supported per-task options are `timezone` (an IANA identifier), `maxRetries`
 
 > Before v1.3.0 this counter was shared with a lifetime run count, so `maxRetries: 3` silently stopped a recurring task after four runs and `maxRetries: 0` stopped it running at all. If you left `maxRetries` unset to work around that, you can now set it.
 
+### Retrying transient failures
+
+`maxRetries` retries every error after a fixed delay. For outages (a database or pooler dropping every connection at once), install a retry policy instead: it retries only the errors you classify as transient, with jittered exponential backoff, never past the task's next tick, and behind a shared circuit breaker that probes the dependency once for every waiting run.
+
+```ts
+// server/plugins/task-retry.ts
+import { configureTaskRetry, createRetryGate } from 'nuxt-task/runtime'
+
+export default defineNitroPlugin(() => {
+  configureTaskRetry({
+    retryIf: error => isConnectionError(error),
+    gate: createRetryGate({ probe: () => db.query('select 1') }),
+  })
+})
+```
+
+A task opts out with `options: { retry: false }`. The full behaviour and defaults are in [the retries guide](./docs/guide/retries.md).
+
 `exclusive` and `catchUp` apply to the custom scheduler. In native (`experimental.tasks`) mode Nitro already refuses to start a task that is still running in the same process, so a task is effectively exclusive per process there; neither option is a distributed lock, so a second replica can still run the same task concurrently.
 
 ### Nested task directories
@@ -257,7 +275,7 @@ A run is `manual` when it was started by `triggerTask`, started from inside anot
 Three hooks fire on `nitroApp.hooks`, typed on `NitroRuntimeHooks`:
 
 - `task:run:start`, with `{ run }`
-- `task:run:attempt-failed`, with `{ run, attempt, error, retryInMs }`, before each retry
+- `task:run:attempt-failed`, with `{ run, attempt, error, retryInMs, deadline }`, before each retry (`deadline` is null outside a retry policy)
 - `task:run:finish`, with `{ run, status, result, error, durationMs }`. `result` is the handler's raw return value.
 
 Hooks never slow down or fail a task. The task does not wait for them. A listener that throws is logged and skipped, and the other listeners still run. For a given run, `finish` listeners start only after its `start` listeners have settled, so an insert cannot race the matching update. Each event carries a snapshot of the run, so later changes do not alter what a listener received. On a graceful shutdown, nuxt-task waits up to five seconds for pending hook calls.

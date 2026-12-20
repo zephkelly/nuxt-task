@@ -6,6 +6,7 @@ import type {
     TaskRunStatus,
     TaskTrigger,
 } from "./types";
+import type { TaskRetryPolicy } from "./retry";
 
 export type RunOutcome =
     | { ok: true; result: unknown }
@@ -70,6 +71,8 @@ export interface RunState {
     definitionNames: WeakMap<object, string>;
     /** Keys of the warnings already printed, so each prints once. */
     warned: Set<string>;
+    /** Set by configureTaskRetry(). */
+    retryPolicy: TaskRetryPolicy | undefined;
 }
 
 // Keyed on globalThis so that `#nuxt-task`, `nuxt-task/handler` and
@@ -99,6 +102,7 @@ function createState(): RunState {
         registry: undefined,
         definitionNames: new WeakMap(),
         warned: new Set(),
+        retryPolicy: undefined,
     };
 }
 

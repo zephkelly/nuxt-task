@@ -41,7 +41,7 @@ export interface TaskRun {
     readonly finishedAt: Date | null;
     /** The current attempt, starting at 1. Retries belong to the same run. */
     readonly attempt: number;
-    /** Attempts allowed: `maxRetries + 1`. */
+    /** Attempts allowed: `maxRetries + 1`, or the retry policy's `maxAttempts`. */
     readonly maxAttempts: number;
     readonly status: TaskRunStatus;
     /**
@@ -59,8 +59,13 @@ export interface TaskRunAttemptFailedEvent {
     run: TaskRun;
     attempt: number;
     error: unknown;
-    /** Delay before the next attempt starts. */
+    /**
+     * Backoff before the next attempt. Under a retry policy with a gate, the
+     * attempt may also wait for the gate to close after it.
+     */
     retryInMs: number;
+    /** Under a retry policy, when the run stops retrying; null otherwise. */
+    deadline: Date | null;
 }
 
 export interface TaskRunFinishEvent {

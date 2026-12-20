@@ -15,12 +15,23 @@ export {
 } from "./registry";
 export { nextRun } from "./schedule";
 export { flushTaskRunHooks } from "./hooks";
+export { configureTaskRetry, retryDeadline, retryDelayMs } from "./retry";
+export { createRetryGate } from "./gate";
 export {
     TaskAlreadyRunningError,
     TaskNotFoundError,
     TaskTimeoutError,
+    TaskRetryGateTimeoutError,
     TaskRuntimeNotReadyError,
 } from "./errors";
+export type {
+    TaskRetryBackoff,
+    TaskRetryContext,
+    TaskRetryDeadline,
+    TaskRetryGate,
+    TaskRetryPolicy,
+} from "./retry";
+export type { RetryGate, RetryGateOptions } from "./gate";
 export type {
     TaskInfo,
     TaskRun,

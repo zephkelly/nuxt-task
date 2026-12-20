@@ -10,13 +10,23 @@ import {
 } from "./state";
 import { emitRunHook } from "./hooks";
 import { cronerPreviousRun } from "./schedule";
-import { TaskTimeoutError } from "./errors";
+import { TaskRetryGateTimeoutError, TaskTimeoutError } from "./errors";
+import {
+    RETRY_DEFAULTS,
+    resolveRetryPolicy,
+    retryDeadline,
+    retryDelayMs,
+    shouldRetry,
+    type TaskRetryPolicy,
+} from "./retry";
 import type { TaskRunStatus, TaskTrigger } from "./types";
 
 export interface RunExecutionOptions {
     timeout?: number;
     maxRetries?: number | null;
     retryDelay?: number;
+    /** Opts this task in to (true) or out of (false) the retry policy. */
+    retry?: boolean;
 }
 
 export interface ExecuteTaskRunInput<T> {
@@ -88,6 +98,31 @@ async function withTimeout<T>(
     }
 }
 
+/**
+ * Attempts one run allows. Under a policy the task's own `maxRetries` wins,
+ * then the policy's `maxAttempts`.
+ */
+function attemptsFor(
+    options: RunExecutionOptions,
+    policy: TaskRetryPolicy | undefined
+): number {
+    if (!policy || (options.maxRetries !== undefined && options.maxRetries !== null)) {
+        return resolveMaxAttempts(options.maxRetries);
+    }
+
+    return Math.max(1, Math.floor(policy.maxAttempts ?? RETRY_DEFAULTS.maxAttempts));
+}
+
+function scheduleOf(
+    input: ExecuteTaskRunInput<unknown>,
+    state: RunState
+): string | undefined {
+    const registered = state.registry?.find((t) => t.name === input.name);
+    return registered ? registered.schedule : input.schedule;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 function isSkipped(result: unknown): boolean {
     return (
         typeof result === "object"
@@ -155,8 +190,7 @@ function resolveTrigger(
 
     // 4. Native mode, or an unattributed call. A task with no schedule
     //    cannot have been fired by a scheduler.
-    const registered = state.registry?.find((t) => t.name === input.name);
-    const schedule = registered ? registered.schedule : input.schedule;
+    const schedule = scheduleOf(input, state);
 
     if (!schedule) {
         return { ...base, trigger: "manual", scheduledFor: null };
@@ -210,6 +244,7 @@ export async function executeTaskRun<T>(
 ): Promise<T> {
     const state = getRunState();
     const resolved = resolveTrigger(input, state);
+    const policy = resolveRetryPolicy(input.name, input.options, state.retryPolicy);
 
     let settle!: (outcome: RunOutcome) => void;
     const record = {
@@ -222,7 +257,7 @@ export async function executeTaskRun<T>(
         startedAt: new Date(),
         finishedAt: null,
         attempt: 1,
-        maxAttempts: resolveMaxAttempts(input.options.maxRetries),
+        maxAttempts: attemptsFor(input.options, policy),
         status: "running",
         meta: {},
         done: new Promise<RunOutcome>((resolve) => {
@@ -246,8 +281,26 @@ export async function executeTaskRun<T>(
     let lastError: unknown;
     let status: Exclude<TaskRunStatus, "running"> | undefined;
 
+    // Under a policy: the epoch ms after which no new attempt starts.
+    const deadline = policy
+        ? retryDeadline(
+            {
+                startedAt: record.startedAt,
+                schedule: scheduleOf(input, state),
+                trigger: record.trigger,
+            },
+            policy.deadline
+        )
+        : null;
+
     try {
         input.preflight?.();
+
+        // A run starting while the gate is open waits for it rather than adding
+        // one more failure against a dependency already known to be down.
+        if (policy?.gate?.isOpen && !(await policy.gate.pass(deadline!))) {
+            throw new TaskRetryGateTimeoutError(input.name, policy.gate.lastError);
+        }
 
         for (let attempt = 1; ; attempt++) {
             record.attempt = attempt;
@@ -264,6 +317,28 @@ export async function executeTaskRun<T>(
 
                 if (attempt >= record.maxAttempts) break;
 
+                if (policy) {
+                    if (!shouldRetry(policy, error, { task: input.name, attempt })) break;
+
+                    policy.gate?.trip(error);
+                    const retryInMs = retryDelayMs(attempt, policy.backoff);
+                    // The whole wait must end before the deadline, or the run would swallow its next tick.
+                    if (Date.now() + retryInMs >= deadline!) break;
+
+                    emitRunHook(record, "task:run:attempt-failed", {
+                        run: snapshotRun(record),
+                        attempt,
+                        error,
+                        retryInMs,
+                        deadline: new Date(deadline!),
+                    });
+
+                    await sleep(retryInMs);
+                    // lastError stays the attempt's own error, the real reason.
+                    if (policy.gate && !(await policy.gate.pass(deadline!))) break;
+                    continue;
+                }
+
                 const retryInMs = input.options.retryDelay ?? 1000;
 
                 emitRunHook(record, "task:run:attempt-failed", {
@@ -271,13 +346,14 @@ export async function executeTaskRun<T>(
                     attempt,
                     error,
                     retryInMs,
+                    deadline: null,
                 });
 
-                await new Promise((resolve) => setTimeout(resolve, retryInMs));
+                await sleep(retryInMs);
             }
         }
     } catch (error) {
-        // preflight threw
+        // preflight threw, or the gate held the run past its deadline
         lastError = error;
     }
 

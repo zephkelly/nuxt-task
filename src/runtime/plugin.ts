@@ -202,6 +202,7 @@ export async function addTasksToScheduler(
             maxRetries: _maxRetries,
             timeout: _timeout,
             retryDelay: _retryDelay,
+            retry: _retry,
             ...queueOptions
         } = task.options || {}
 

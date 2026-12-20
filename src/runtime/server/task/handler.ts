@@ -28,6 +28,11 @@ export interface NuxtCronTaskDefinition<T = any> {
     handler: (ctx: TaskContext) => Promise<T>;
     options?: Omit<CronTaskOptions, "expression"> & {
         timezone?: string;
+        /**
+         * Opts this task in to (true) or out of (false) the retry policy set
+         * with `configureTaskRetry()`. Absent asks the policy's `enabled`.
+         */
+        retry?: boolean;
     };
 }
 
