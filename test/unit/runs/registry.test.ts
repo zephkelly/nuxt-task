@@ -15,6 +15,7 @@ import { listTasks } from '../../../src/runtime/server/runs/registry'
 import { attachTaskRuntime, resetTaskRuntime } from '../../../src/runtime/server/runs/state'
 import { moduleConfiguration, DEFAULT_MODULE_OPTIONS } from '../../../src/runtime/config'
 import { moduleOptionsFor } from './helpers'
+import { mockNuxt } from '../mock-nuxt'
 
 function taskFile(opts: { metaName: string, schedule?: string | null, description?: string, options?: string }) {
     const lines = [
@@ -135,9 +136,7 @@ describe('task registry', () => {
 
     it('native mode publishes the registry as a Nitro virtual module', async () => {
         const nitroConfig: any = { handlers: [] }
-        const nuxt = { options: { dev: false, buildDir: '/build', serverDir: dir } }
-
-        await configureNitroTasks({ experimental: { tasks: true } } as any, nitroConfig, nuxt)
+        await configureNitroTasks({ experimental: { tasks: true } } as any, nitroConfig, mockNuxt(dir))
 
         const source: string = nitroConfig.virtual['#nuxt-task/registry']
         const entries = JSON.parse(source.replace(/^export const taskRegistry = /, '').replace(/;\n$/, ''))
@@ -154,8 +153,8 @@ describe('task registry', () => {
     })
 
     it('custom mode\'s #tasks module exports path names aligned with the definitions', async () => {
-        const source = await generateVirtualTasksModule(tasksDir)
         const scanned = await scanTasksDirectory(tasksDir)
+        const source = generateVirtualTasksModule(scanned)
 
         scanned.forEach((t, i) => {
             expect(source).toContain(`import task_${i} from ${JSON.stringify(t.path)};`)

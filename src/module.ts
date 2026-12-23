@@ -5,6 +5,7 @@ import {
     addServerPlugin,
     createResolver,
     addServerImports,
+    getLayerDirectories,
     updateRuntimeConfig,
 } from "@nuxt/kit";
 import { join, resolve } from "pathe";
@@ -16,7 +17,7 @@ import {
     RUNTIME_CONFIG_KEY,
 } from "./runtime/config";
 
-import { scanTasksDirectory } from "./runtime/utils/scanTasks";
+import { dedupeTasks, scanTaskDirectories } from "./runtime/utils/scanTasks";
 import { extractTaskMetas } from "./runtime/utils/extractTaskMeta";
 import type { TaskMetaInfo } from "./runtime/utils/extractTaskMeta";
 
@@ -220,7 +221,7 @@ export async function setupExperimentalTasks(moduleOptions: ModuleOptions, nuxt:
     });
 }
 
-async function setupCustomTasks(moduleOptions: ModuleOptions, nuxt: any, resolver: any) {
+export async function setupCustomTasks(moduleOptions: ModuleOptions, nuxt: any, resolver: any) {
     nuxt.hook("nitro:config", async (nitroConfig: any) => {
         setupNitroBasics(nitroConfig, resolver);
         await setupVirtualTasksModule(nuxt, nitroConfig, moduleOptions);
@@ -288,22 +289,53 @@ export function generateRegistryModule(entries: TaskInfo[]): string {
 }
 
 /**
- * Resolves the directory task files are scanned from.
+ * Resolves the directories task files are scanned from: the app's, then each
+ * layer's, in Nuxt's priority order. These are the directories Nitro scans
+ * too, but Nitro reads no schedule, so a layer left out here has tasks that
+ * are registered and never fire.
  *
- * `tasksDir` was declared on ModuleOptions and documented, but both execution
- * modes hard-coded `<serverDir>/tasks` and never read it. A relative value is
- * resolved against the server directory; an absolute one is used as given.
+ * A relative `tasksDir` is resolved against every server directory; an
+ * absolute one is the only directory scanned.
  *
  * @param {ModuleOptions} options - The module options
  * @param {any} nuxt - The Nuxt instance
- * @returns {string} Absolute path to the tasks directory
+ * @returns {string[]} Absolute paths, whether or not they exist
  */
-export function resolveTasksDir(options: ModuleOptions, nuxt: any): string {
-    if (options.tasksDir) {
-        return resolve(nuxt.options.serverDir, options.tasksDir);
+export function resolveTaskDirs(options: ModuleOptions, nuxt: any): string[] {
+    const dirs = getLayerDirectories(nuxt).map((layer) =>
+        resolve(layer.server, options.tasksDir || "tasks")
+    );
+
+    return [...new Set(dirs)];
+}
+
+/**
+ * Finds every task file of the app and its layers. Most layers have no tasks
+ * directory, so only finding none at all is worth a warning.
+ */
+async function findTasks(options: ModuleOptions, nuxt: any) {
+    const dirs = resolveTaskDirs(options, nuxt);
+    const readable: string[] = [];
+
+    for (const dir of dirs) {
+        try {
+            await access(dir, constants.R_OK);
+            readable.push(dir);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+                console.warn(`Cannot read tasks directory ${dir}:`, error);
+            }
+        }
     }
 
-    return join(nuxt.options.serverDir, "tasks");
+    if (readable.length === 0) {
+        console.warn(
+            `No tasks directory found at: ${dirs[0]}`
+            + (dirs.length > 1 ? ", or in any layer" : "")
+        );
+    }
+
+    return scanTaskDirectories(readable);
 }
 
 async function setupVirtualTasksModule(
@@ -311,19 +343,9 @@ async function setupVirtualTasksModule(
     nitroConfig: any,
     options: ModuleOptions
 ) {
-    const tasksDir = resolveTasksDir(options, nuxt);
-
-    try {
-        await access(tasksDir, constants.R_OK);
-    } catch (error) {
-        console.warn("No tasks directory found at:", tasksDir);
-        return;
-    }
-
-    const virtualModule = await generateVirtualTasksModule(tasksDir);
-    const taskMetas = await extractTaskMetas(
-        await scanTasksDirectory(tasksDir)
-    );
+    const tasks = dedupeTasks(await findTasks(options, nuxt));
+    const virtualModule = generateVirtualTasksModule(tasks);
+    const taskMetas = await extractTaskMetas(tasks);
 
     nitroConfig.virtual = nitroConfig.virtual || {};
     nitroConfig.virtual["#tasks"] = virtualModule;
@@ -358,14 +380,16 @@ function formatTaskRegistrationMessage(taskNames: string[]) {
  * previous approach bundled + executed task files in a bare Node context at
  * config time, which silently dropped any task with a non-trivial import.
  */
-export async function generateVirtualTasksModule(tasksDir: string) {
-    const tasks = await scanTasksDirectory(tasksDir);
+export function generateVirtualTasksModule(
+    tasks: Array<{ name: string; path: string }>
+) {
+    if (tasks.length > 0) {
+        console.log(
+            formatTaskRegistrationMessage(tasks.map((task) => task.name))
+        );
+    }
 
-    console.log(
-        formatTaskRegistrationMessage(tasks.map((task) => task.name))
-    );
-
-    // scanTasksDirectory already returns absolute paths with extensions, so we
+    // The scan already returns absolute paths with extensions, so we
     // import them directly (no re-join). JSON.stringify safely quotes the path;
     // pathe yields POSIX separators so there is no Windows backslash issue.
     const imports = tasks
@@ -378,38 +402,6 @@ export async function generateVirtualTasksModule(tasksDir: string) {
 
     return `${imports}\n\nexport const taskDefinitions = [${list}];\n`
         + `export const taskNames = ${names};\n`;
-}
-
-/**
- * Two task files can derive the same task name: `foo.ts` and `foo.js` both
- * scan to `foo`. Registration was last-write-wins, but the scheduled group
- * still received the name once per file, so Nitro ran the surviving handler
- * twice concurrently on every fire.
- *
- * Keeps the first file by sorted path so the winner is deterministic, and
- * warns naming both. Warns rather than throws: a throw here is swallowed by
- * configureNitroTasks' own catch, which silently disables every task.
- */
-export function dedupeTaskMetas(taskMetas: TaskMetaInfo[]): TaskMetaInfo[] {
-    const byName = new Map<string, TaskMetaInfo>();
-    const sorted = [...taskMetas].sort((a, b) => a.path.localeCompare(b.path));
-
-    for (const taskMeta of sorted) {
-        const existing = byName.get(taskMeta.name);
-
-        if (existing) {
-            console.warn(
-                `[ nuxt-task ] Duplicate task name "${taskMeta.name}": keeping `
-                + `${existing.path}, ignoring ${taskMeta.path}. `
-                + `Rename one of the files so each task name is unique.`
-            );
-            continue;
-        }
-
-        byName.set(taskMeta.name, taskMeta);
-    }
-
-    return Array.from(byName.values());
 }
 
 /**
@@ -468,21 +460,13 @@ export async function configureNitroTasks(
     nitroConfig.scheduledTasks = nitroConfig.scheduledTasks || [];
 
     try {
-        const tasksDir = resolveTasksDir(options, nuxt);
+        const tasks = await findTasks(options, nuxt);
+        if (tasks.length === 0) return;
 
-        try {
-            await access(tasksDir, constants.R_OK);
-        } catch (error) {
-            console.warn("No tasks directory found at:", tasksDir);
-            nitroConfig.tasks = {};
-            return;
-        }
-
-        const tasks = await scanTasksDirectory(tasksDir);
         // Read schedule/description statically (parse, don't execute) so task
         // files can use any import a Nitro server file supports. Nitro itself
         // builds `handler` below with full alias/auto-import resolution.
-        const taskMetas = dedupeTaskMetas(await extractTaskMetas(tasks));
+        const taskMetas = dedupeTasks(await extractTaskMetas(tasks));
 
         console.log(
             formatTaskRegistrationMessage(taskMetas.map((task) => task.name))
@@ -493,7 +477,7 @@ export async function configureNitroTasks(
         const scheduledTasksMap = new Map<string, string[]>();
 
         for (const taskMeta of taskMetas) {
-            // scanTasksDirectory already yields an absolute path with extension.
+            // The scan already yields an absolute path with extension.
             const fullTaskPath = taskMeta.path;
 
             nitroConfig.tasks[taskMeta.name] = {

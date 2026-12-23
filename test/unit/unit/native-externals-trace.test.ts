@@ -1,15 +1,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setupExperimentalTasks } from '../../../src/module'
+import { mockNuxt } from '../mock-nuxt'
 
 // vitest hoists vi.mock above the imports above.
 
 // configureNitroTasks (called by the nitro:config hook) scans the tasks dir and
 // reads the fs. For these tests we only care about the externals.trace gating,
 // which happens *before* task discovery, so we stub both to a clean no-op:
-// scanTasksDirectory yields no tasks, and access() succeeds so we don't bail
+// the scan yields no tasks, and access() succeeds so we don't bail
 // out early with a "no tasks directory" warning.
 vi.mock('../../../src/runtime/utils/scanTasks', () => ({
-    scanTasksDirectory: vi.fn(async () => []),
+    scanTaskDirectories: vi.fn(async () => []),
+    dedupeTasks: (tasks: unknown[]) => tasks,
 }))
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -26,11 +28,7 @@ type CapturedHook = (nitroConfig: any) => Promise<void> | void
 function makeNuxt(dev: boolean) {
     let nitroConfigHook: CapturedHook | undefined
     const nuxt = {
-        options: {
-            dev,
-            buildDir: '/build',
-            serverDir: '/srv',
-        },
+        options: { ...mockNuxt('/srv').options, dev },
         hook: vi.fn((name: string, cb: CapturedHook) => {
             if (name === 'nitro:config') nitroConfigHook = cb
         }),

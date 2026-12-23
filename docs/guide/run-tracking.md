@@ -58,6 +58,7 @@ Everywhere nuxt-task names a task (the registry, runs, hooks, errors and its own
 |---|---|
 | `server/tasks/cleanup.ts` | `cleanup` |
 | `server/tasks/notifications/daily-reminders.ts` | `notifications:daily-reminders` |
+| `layers/billing/server/tasks/billing/reconcile.ts` | `billing:reconcile` |
 
 The free-text `meta.name` from the task file is kept as `metaName`. Use it as a display label, not as an identifier.
 

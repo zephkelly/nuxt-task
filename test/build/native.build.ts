@@ -121,6 +121,15 @@ describe('built app, native mode, nuxt-task from node_modules', () => {
         expect(runs.every(r => /^[a-z0-9-]+:[a-z0-9-]+$/.test(r.name))).toBe(true)
     })
 
+    it('fires the schedule of a task inside a layer', async () => {
+        const finish = await waitFor(async () => {
+            const recorded: any[] = await (await fetch(`${base}/api/runs`)).json()
+            return recorded.find(r => r.hook === 'task:run:finish' && r.name === 'billing:reconcile')
+        }, 15_000)
+
+        expect(finish).toMatchObject({ metaName: 'billing-reconcile', trigger: 'schedule', status: 'succeeded' })
+    })
+
     it('triggerTask() claims its reservation: manual, path name, no TaskAlreadyRunningError', async () => {
         const response = await (await fetch(`${base}/api/trigger`, { method: 'POST' })).json()
 

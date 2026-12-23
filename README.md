@@ -8,7 +8,7 @@ A reliable cron job library for Nuxt with Nitro task integration, multi-timezone
 - Cron expression scheduling using standard 5-field expressions.
 - Multi-timezone scheduling backed by Luxon, configurable per task or at the module level.
 - Pluggable storage abstraction with an in-memory backend by default, and Redis reserved as an optional peer dependency for a future backend.
-- Automatic task discovery from `server/tasks`, including nested subdirectories.
+- Automatic task discovery from `server/tasks`, including nested subdirectories and Nuxt layers.
 - Run tracking in both modes: start/finish hooks, a per-run context for logging, a task registry, next-run times, and a manual trigger that refuses to double-start.
 - Task files support the full range of Nitro server-file imports: relative, aliased (`~`, `~~`, `#imports`), server auto-imports, and node_modules dependencies.
 - TypeScript types for the module options, the task definition helper, and the scheduler.
@@ -152,6 +152,22 @@ A task opts out with `options: { retry: false }`. The full behaviour and default
 ### Nested task directories
 
 Subdirectories under `server/tasks` are discovered recursively. A file at `server/tasks/db/migrate.ts` is a valid task. Its registered name is derived from the path: subdirectories are joined with colons and the file extension is dropped, so `db/migrate.ts` becomes `db:migrate`. Use that derived name when you trigger a task by name.
+
+### Tasks in Nuxt layers
+
+Every Nuxt layer can keep its own `server/tasks` folder, and its tasks are registered and scheduled with the app's. This covers local layers in `layers/`, layers named in `extends`, and layers inside a layer.
+
+```
+server/tasks/cleanup.ts                              -> cleanup
+layers/billing/server/tasks/billing/reconcile.ts     -> billing:reconcile
+layers/chat/server/tasks/sweep.ts                    -> sweep
+```
+
+The name comes from the path under that layer's `server/tasks`, which is how Nitro names it. The layer's own name is not added, so put a layer's tasks in a folder of its name (`billing/` above) to keep names unique.
+
+When two files have the same task name, the app's file is used over a layer's, and a higher-priority layer's over a lower one's. The file left out is named in a warning at build time.
+
+> Before v1.4.0 only the app's own `server/tasks` was read. Nitro still registered a layer's tasks, so they could be run by name, but their `schedule` was ignored and they never fired. If you extend a layer with scheduled tasks, they start running when you upgrade.
 
 ### Importing `defineTaskHandler`
 
@@ -448,7 +464,7 @@ All module options go under the `nuxtTask` key in `nuxt.config.ts`.
 |-----------------------|-------------------------------|----------------------|-------------|
 | `serverTasks`         | `boolean`                     | `true`               | Enable server-side tasks. Should be `true` when `experimental.tasks` is enabled. |
 | `clientTasks`         | `boolean`                     | `false`              | Enable client-side tasks. |
-| `tasksDir`            | `string`                      | (unused)             | Declared but not currently read. Task discovery always uses `server/tasks` under the Nuxt server directory. |
+| `tasksDir`            | `string`                      | `'tasks'`            | The folder task files are read from. A relative path is looked for in the server directory of the app and of every layer; an absolute path is the only folder read. |
 | `experimental.tasks`  | `boolean`                     | `false`              | When `true`, use Nitro's native experimental task scheduler instead of the bundled custom scheduler. |
 | `autoImports`         | `boolean`                     | `true`               | Auto-import the run API (`triggerTask`, `listTasks`, `nextRun`, ...) in server code. Set to `false` if the names clash with your own, and import from `nuxt-task/runtime` instead. |
 | `storage.type`        | `StorageType`                 | `'memory'`           | Storage backend type. Only `memory` is implemented on the server today. |
@@ -457,7 +473,7 @@ All module options go under the `nuxtTask` key in `nuxt.config.ts`.
 | `timezone.validate`   | `boolean`                     | `true`               | Whether to validate timezone strings. |
 | `timezone.strict`     | `boolean`                     | `false`              | When `true`, forbid per-task timezones and force the module timezone for all tasks. |
 
-A note on `tasksDir`: the option exists on the type but is not read by the current code. Tasks are always discovered in `server/tasks`. Treat `server/tasks` as the fixed location.
+In native mode Nitro also scans `server/tasks` itself, whatever `tasksDir` says, and registers what it finds there without a schedule.
 
 ## Storage
 

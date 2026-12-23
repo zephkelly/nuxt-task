@@ -19,6 +19,51 @@ export function parseTaskName(relativePath: string): string {
   return withoutExtension.replace(/\//g, ':')
 }
 
+/**
+ * Scans several tasks directories in the order given, each sorted by path.
+ * Two files can share a task name here; `dedupeTasks` picks between them.
+ */
+export async function scanTaskDirectories(baseDirs: string[]) {
+    const tasks: { name: string, path: string }[] = []
+
+    for (const baseDir of baseDirs) {
+        const found = await scanTasksDirectory(baseDir)
+        tasks.push(...found.sort((a, b) => a.path.localeCompare(b.path)))
+    }
+
+    return tasks
+}
+
+/**
+ * Keeps the first of the tasks that share a name: the app's over a layer's,
+ * an earlier layer's over a later one's, as Nitro's own scan does, and by
+ * path within a directory (`foo.js` beside `foo.ts`). Without this the
+ * scheduled group holds the name once per file and one handler runs twice
+ * on every fire.
+ *
+ * Warns rather than throws: configureNitroTasks swallows a throw, which would
+ * silently disable every task.
+ */
+export function dedupeTasks<T extends { name: string, path: string }>(tasks: T[]): T[] {
+    const byName = new Map<string, T>()
+
+    for (const task of tasks) {
+        const kept = byName.get(task.name)
+
+        if (kept) {
+            console.warn(
+                `[ nuxt-task ] Duplicate task name "${task.name}": using `
+                + `${kept.path}, ignoring ${task.path}.`,
+            )
+            continue
+        }
+
+        byName.set(task.name, task)
+    }
+
+    return Array.from(byName.values())
+}
+
 export async function scanTasksDirectory(baseDir: string) {
         const tasks: { name: string, path: string }[] = []
 

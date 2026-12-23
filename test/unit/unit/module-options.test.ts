@@ -7,15 +7,12 @@ import { configureNitroTasks } from '../../../src/module'
 import { ModuleConfiguration } from '../../../src/runtime/config'
 import { createServerStorage } from '../../../src/runtime/storage/server'
 import type { ModuleOptions } from '../../../src/module'
+import { mockNuxt } from '../mock-nuxt'
 
 /**
  * Options the module advertises but never acted on, and a storage factory
  * that threw for types its own type union offered.
  */
-
-function makeNuxt(serverDir: string) {
-    return { options: { dev: false, buildDir: '/build', serverDir } }
-}
 
 function taskFile(name: string) {
     return [
@@ -59,7 +56,7 @@ describe('module options', () => {
             await configureNitroTasks(
                 { experimental: { tasks: true }, tasksDir: 'scheduled' } as any,
                 cfg,
-                makeNuxt(dir),
+                mockNuxt(dir),
             )
 
             expect(Object.keys(cfg.tasks)).toEqual(['cleanup'])
@@ -74,7 +71,7 @@ describe('module options', () => {
             await configureNitroTasks(
                 { experimental: { tasks: true } } as any,
                 cfg,
-                makeNuxt(dir),
+                mockNuxt(dir),
             )
 
             expect(Object.keys(cfg.tasks)).toEqual(['cleanup'])
@@ -89,7 +86,7 @@ describe('module options', () => {
             await configureNitroTasks(
                 { experimental: { tasks: true }, tasksDir: custom } as any,
                 cfg,
-                makeNuxt(dir),
+                mockNuxt(dir),
             )
 
             expect(Object.keys(cfg.tasks)).toEqual(['cleanup'])
