@@ -1,6 +1,26 @@
 # Changelog
 
 
+## v1.4.0
+
+[compare changes](https://github.com/zephkelly/nuxt-task/compare/v1.3.1...v1.4.0)
+
+### 🚀 Enhancements
+
+- Retry policy with jittered backoff and a shared retry gate ([38ea910](https://github.com/zephkelly/nuxt-task/commit/38ea910))
+
+### 🩹 Fixes
+
+- Commit the reports/weekly fixture that .gitignore excluded ([12508c4](https://github.com/zephkelly/nuxt-task/commit/12508c4))
+
+### ✅ Tests
+
+- Fix failing test files ([5ec90d3](https://github.com/zephkelly/nuxt-task/commit/5ec90d3))
+
+### ❤️ Contributors
+
+- Zephkelly <masterevank@gmail.com>
+
 ## v1.3.1
 
 [compare changes](https://github.com/zephkelly/nuxt-task/compare/v1.3.0...v1.3.1)
