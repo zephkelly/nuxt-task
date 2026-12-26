@@ -10,6 +10,7 @@ A reliable cron job library for Nuxt with Nitro task integration, multi-timezone
 - Pluggable storage abstraction with an in-memory backend by default, and Redis reserved as an optional peer dependency for a future backend.
 - Automatic task discovery from `server/tasks`, including nested subdirectories and Nuxt layers.
 - Run tracking in both modes: start/finish hooks, a per-run context for logging, a task registry, next-run times, and a manual trigger that refuses to double-start.
+- Queues for work a request hands over: retried with backoff, one job per key at a time, kept in your own Postgres.
 - Task files support the full range of Nitro server-file imports: relative, aliased (`~`, `~~`, `#imports`), server auto-imports, and node_modules dependencies.
 - TypeScript types for the module options, the task definition helper, and the scheduler.
 
@@ -274,7 +275,7 @@ Each run is one call of a task, retries included. It looks like this:
 |---|---|
 | `runId` | A UUID, or the id you passed to `triggerTask`. |
 | `name` / `metaName` | Path name and `meta.name`. |
-| `trigger` | `'schedule'` or `'manual'`. Set from how the run was started, never from the payload. |
+| `trigger` | `'schedule'`, `'manual'` or `'queue'`. Set from how the run was started, never from the payload. |
 | `triggeredBy` | The opaque string you passed to `triggerTask`. |
 | `scheduledFor` | The cron tick a scheduled run belongs to; `null` for a manual run. |
 | `startedAt` / `finishedAt` | Dates. `finishedAt` is `null` while running. |
@@ -408,6 +409,42 @@ An unknown name throws `TaskNotFoundError`. `triggerTask` works in both modes. I
 ### One registry per process
 
 The run registry, the run context and the hooks are all held in memory, per process. If you run several server instances, each one tracks only its own runs, and `TaskAlreadyRunningError` only covers the current process. Use a database or a lock if a task must never run twice across instances.
+
+## Queues
+
+A queue takes work out of a request: the request sends a job and answers, and the server works through the jobs behind it, with retries. Define one file per queue in `server/queues`, in the app or in any Nuxt layer:
+
+```ts
+// server/queues/send-welcome.ts
+export default defineQueue<{ userId: string }>('send-welcome', {
+  concurrency: 4,
+  maxAttempts: 6,
+  handler: async ({ userId }) => {
+    await sendWelcomeEmail(userId)
+  },
+})
+```
+
+```ts
+await useQueue('send-welcome').send({ userId }, { dedupeKey: userId })
+```
+
+Jobs live in a Postgres table that your own migration creates, reached through your own `query`. A `send()` inside a transaction is part of it. Connect them once, in a server plugin:
+
+```ts
+// server/plugins/queues.ts
+export default defineNitroPlugin(() => {
+  configureQueues({
+    driver: createPostgresQueueDriver({
+      query: (sql, params) => db.query(sql, params),
+      table: 'job.queue',
+      notifyChannel: 'job_queue',
+    }),
+  })
+})
+```
+
+A job can run twice, because a server can stop between doing the work and recording it, so every handler must be safe to repeat. The table, retries, encrypted payloads, waits and testing are in [the queues guide](./docs/guide/queues.md).
 
 ## Cron expressions
 

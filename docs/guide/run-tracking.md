@@ -81,7 +81,7 @@ Each run is described by a `TaskRun`:
 | `runId` | `string` | A UUID, or the id you passed to `triggerTask`. |
 | `name` | `string` | The path name. |
 | `metaName` | `string \| undefined` | `meta.name` from the task file. |
-| `trigger` | `'schedule' \| 'manual'` | How the run was started. See [How the trigger is decided](#how-the-trigger-is-decided). |
+| `trigger` | `'schedule' \| 'manual' \| 'queue'` | How the run was started. See [How the trigger is decided](#how-the-trigger-is-decided). |
 | `triggeredBy` | `string \| undefined` | The string you passed to `triggerTask`. nuxt-task never interprets it. |
 | `scheduledFor` | `Date \| null` | The cron tick a scheduled run belongs to. `null` for manual runs. |
 | `startedAt` | `Date` | When the run opened. |
@@ -131,6 +131,8 @@ A run is `manual` when it was:
 1. started by `triggerTask`; or
 2. started from inside another task's handler (code started it, so a scheduler didn't); or
 3. a run of a task that has no schedule (no scheduler could have started it).
+
+A run is `queue` when it is one attempt of a [queue's job](/guide/queues). It is named `queue:<name>`, and its `attempt` and `maxAttempts` are the job's.
 
 Every other run is `schedule`.
 

@@ -44,7 +44,7 @@ export async function scanTaskDirectories(baseDirs: string[]) {
  * Warns rather than throws: configureNitroTasks swallows a throw, which would
  * silently disable every task.
  */
-export function dedupeTasks<T extends { name: string, path: string }>(tasks: T[]): T[] {
+export function dedupeTasks<T extends { name: string, path: string }>(tasks: T[], kind = 'task'): T[] {
     const byName = new Map<string, T>()
 
     for (const task of tasks) {
@@ -52,7 +52,7 @@ export function dedupeTasks<T extends { name: string, path: string }>(tasks: T[]
 
         if (kept) {
             console.warn(
-                `[ nuxt-task ] Duplicate task name "${task.name}": using `
+                `[ nuxt-task ] Duplicate ${kind} name "${task.name}": using `
                 + `${kept.path}, ignoring ${task.path}.`,
             )
             continue
@@ -62,6 +62,27 @@ export function dedupeTasks<T extends { name: string, path: string }>(tasks: T[]
     }
 
     return Array.from(byName.values())
+}
+
+/**
+ * Turns scanned files into queues. A folder joins the name with a dash, where
+ * a task's uses a colon: `image/process.ts` is the queue `image-process`. A
+ * file whose name cannot be a queue's is left out with a warning.
+ */
+export function nameQueues(files: { name: string, path: string }[]) {
+    return files.flatMap(({ name, path }) => {
+        const queue = name.replace(/:/g, '-')
+
+        if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(queue)) {
+            console.warn(
+                `[ nuxt-task ] ${path} is not a queue: its name must be `
+                + 'lower-case words joined by dashes.',
+            )
+            return []
+        }
+
+        return [{ name: queue, path }]
+    })
 }
 
 export async function scanTasksDirectory(baseDir: string) {

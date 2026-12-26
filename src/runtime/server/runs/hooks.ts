@@ -3,9 +3,9 @@ import type { TaskRunHooks } from "./types";
 
 type HookName = keyof TaskRunHooks;
 
-function logHookError(hookName: string, runId: string, error: unknown) {
+function logHookError(hookName: string, subject: string, error: unknown) {
     console.error(
-        `[ nuxt-task ] A "${hookName}" hook failed for run ${runId}. `
+        `[ nuxt-task ] A "${hookName}" hook failed for ${subject}. `
         + "The task is unaffected:",
         error
     );
@@ -18,8 +18,8 @@ function logHookError(hookName: string, runId: string, error: unknown) {
  */
 async function callListeners(
     hooks: any,
-    hookName: HookName,
-    runId: string,
+    hookName: string,
+    subject: string,
     event: unknown
 ): Promise<void> {
     try {
@@ -30,7 +30,7 @@ async function callListeners(
                         try {
                             await listener(...args);
                         } catch (error) {
-                            logHookError(hookName, runId, error);
+                            logHookError(hookName, subject, error);
                         }
                     }
                 },
@@ -42,8 +42,27 @@ async function callListeners(
 
         await hooks.callHook(hookName, event);
     } catch (error) {
-        logHookError(hookName, runId, error);
+        logHookError(hookName, subject, error);
     }
+}
+
+/**
+ * Emits a hook that belongs to no run, on the same terms as a run hook: it
+ * never blocks or throws, and a graceful shutdown waits for its listeners.
+ *
+ * @param {string} hookName - The hook to call
+ * @param {string} subject - What it is about, for the log of a failing listener
+ * @param {unknown} event - The hook payload
+ */
+export function emitHook(hookName: string, subject: string, event: unknown): void {
+    const state = getRunState();
+    const hooks = state.nitroApp?.hooks;
+
+    if (!hooks) return;
+
+    const pending = callListeners(hooks, hookName, subject, event);
+    state.pendingHooks.add(pending);
+    pending.then(() => state.pendingHooks.delete(pending));
 }
 
 /**
@@ -69,7 +88,7 @@ export function emitRunHook<N extends HookName>(
 
     if (!hooks) return;
 
-    const call = () => callListeners(hooks, hookName, record.runId, event);
+    const call = () => callListeners(hooks, hookName, `run ${record.runId}`, event);
     const pending = record.hookChain.then(() =>
         state.runStore ? state.runStore.run(undefined, call) : call()
     );

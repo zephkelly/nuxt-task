@@ -21,6 +21,8 @@ All source lives under `src/`. The module entry is `src/module.ts`; everything t
 - `src/runtime/task/types.ts` defines the lower-level `CronTask`, `CronTaskOptions`, `CronTaskMetadata`, and `CronTaskStatus`. `src/runtime/task/validator.ts` is the `TaskValidator` class. `src/runtime/task/index.ts` holds `validateTaskTimezone`.
 - `src/runtime/utils/` holds build-time discovery helpers: `scanTasks.ts` (recursive directory scan and task-name derivation), `extractTaskMeta.ts` (reads `meta`, `schedule` and literal `options` from a task file with magicast, without executing it), and `timezone.ts` (Luxon-based `TimezoneUtils`).
 - `src/runtime/server/runs/` is run tracking, shared by both modes: `executor.ts` (`executeTaskRun`, the single path every run takes: retries, timeout, status, hooks, failure log), `retry.ts` (`configureTaskRetry`, the policy types, pure `retryDelayMs`/`retryDeadline`/`resolveRetryPolicy`), `gate.ts` (`createRetryGate`, the shared circuit breaker), `state.ts` (the process-wide singleton on `globalThis[Symbol.for('nuxt-task:runs')]`: AsyncLocalStorage stores, open runs, reservations, attached `nitroApp`, trigger adapter, registry), `hooks.ts` (per-run serialised, fire-and-forget hook calls), `trigger.ts` (`triggerTask`), `registry.ts` (`listTasks`, `getCurrentTaskRun`, `getRunningTasks`, `isTaskRunning`), `schedule.ts` (`nextRun`, croner helpers, parked detection), `errors.ts`, `types.ts` (public types and the `NitroRuntimeHooks` augmentation), and `index.ts` (the public barrel, re-exported from `src/runtime/index.ts` and published as `nuxt-task/runtime`).
+- `src/runtime/server/queues/` is the job queue, the same in both modes: `define.ts` (`defineQueue`, `useQueue`, `configureQueues`, `wakeQueues`, `listQueues`, payload checks and sealing), `consumer.ts` (`createQueueConsumer`: claiming, leases, retries, giving up, stopping), `drivers/` (`types.ts` is the `QueueDriver` contract, with `memory.ts` and `postgres.ts`), `state.ts` (the singleton on `globalThis[Symbol.for('nuxt-task:queues')]`, and lazy loading of queue files), `errors.ts` and `types.ts`.
+- `src/runtime/server/plugins/queues.ts` is the Nitro plugin, registered in both modes, that hands the scanned queue files to that state and stops the consumer on `close`.
 - `src/runtime/server/plugins/native.ts` is the native-mode Nitro plugin: it attaches `nitroApp`, Nitro's `runTask` (as the trigger adapter) and the registry to the run state.
 - `src/runtime/scheduler/nextRun.ts` holds `computeNextRunTime`, the custom scheduler's next-occurrence search, taken out of `Scheduler` so `nextRun()` can call it with any `from` date.
 - `src/types.d.ts` holds ambient TypeScript declarations that augment `#nuxt-task`, `@nuxt/schema`, `nuxt/schema`, and `@nuxt/kit`.
@@ -68,8 +70,9 @@ There are three related artifacts, and they are easy to confuse:
 - `#tasks` as a Nuxt alias points to `<buildDir>/tasks.virtual`. The alias file name is `tasks.virtual`.
 - `#tasks` as a Nitro virtual module is a distinct, generated module (static imports of each task file, `taskDefinitions`, `taskNames`). The custom runtime plugin imports it.
 - `#nuxt-task/registry` is a Nitro virtual module in both modes exporting `taskRegistry` (the `listTasks()` data). `setupNitroBasics` installs an empty one so the plugins can always import it. Tests alias it to `test/mocks/registry.ts`.
+- `#nuxt-task/queues` is a Nitro virtual module in both modes exporting `queueLoaders`, one dynamic import per file in `server/queues`. Typed by `src/runtime/server/plugins/virtual.d.ts`; tests alias it to `test/mocks/queues.ts`.
 
-`defineTaskHandler` is NOT auto-imported; import it from `#nuxt-task` or `nuxt-task/handler`. The run API (`RUN_API_IMPORTS` in `module.ts`) IS auto-imported via `addServerImports`, unless `nuxtTask.autoImports` is `false`.
+`defineTaskHandler` is NOT auto-imported; import it from `#nuxt-task` or `nuxt-task/handler`. The run API (`RUN_API_IMPORTS` in `module.ts`) and the queue API (`QUEUE_API_IMPORTS`) ARE auto-imported via `addServerImports`, unless `nuxtTask.autoImports` is `false`.
 
 ### Run tracking
 
@@ -84,6 +87,19 @@ Every run in both modes goes through `executeTaskRun` (`src/runtime/server/runs/
 - `nextRun` and `parked` follow the scheduler that fires the task: croner in the process zone for native mode (Nitro passes no timezone), `computeNextRunTime` under the strict/flexible rules for custom mode.
 - Under a retry policy (`configureTaskRetry`, `state.retryPolicy`), only errors `retryIf` accepts are retried, with full-jitter backoff, never past `retryDeadline` (the next occurrence less `marginMs`, capped at `maxMs`), so a retrying run never swallows its own next tick through Nitro's per-name dedupe. A run waits on an open gate before its first attempt. Tasks the policy does not cover keep the legacy `maxRetries`/`retryDelay` path unchanged.
 - All state is per process. Tests reset it with `resetTaskRuntime()`; `test/unit/runs/helpers.ts` has a harness that attaches either mode and a copy of Nitro's `runTask`.
+
+### Queues
+
+The consumer owns every rule about retries and concurrency; a driver only makes each step atomic. `docs/guide/queues.md` is the behaviour in full. Rules worth keeping intact:
+
+- The consumer runs outside its caller's async context (`state.outside`, an `AsyncResource` made at boot), and so does each job. A wake-up can come from inside a request, and an app's `query` may join the transaction it finds in the async context, so a claim made there would join the request's transaction. Every way into the consumer goes through `outside`.
+- Every write about a running job names its lease token, so a process that lost a job can change nothing about it.
+- `send()` never wakes the consumer itself with the Postgres driver: the job may still be inside an open transaction. The notice, delivered on commit, does.
+- An attempt is counted when the job is claimed, not when it fails, so a job that kills its process still reaches `maxAttempts`. A claim marked `lost` is only for giving the job up, and its handler must not run.
+- `onDead` runs before the job is marked dead, so a crash between the two repeats it rather than losing it.
+- A sealed queue's error reaches the hooks and the log only as `SealedQueueJobError`. `last_error` holds a name and code (`describeError`) for every queue. Never add a message to either.
+- Limits on payload size and delay are SQS's, so a hosted broker can be a driver later without callers changing.
+- `test/unit/queues/driver-contract.ts` is the contract, run against every driver. A new driver starts there. `postgres.test.ts` makes its own server in a temporary folder and is skipped where Postgres is not installed; `POSTGRES_BIN` picks the version.
 
 ### Storage types
 
@@ -188,6 +204,7 @@ Structural conventions to preserve when editing: the module `setup` is split int
 | Build-time task metadata                           | `src/runtime/utils/extractTaskMeta.ts`                                 |
 | The native-mode task registration                  | `configureNitroTasks` in `module.ts`                                   |
 | Run tracking (hooks, context, trigger, registry)    | `src/runtime/server/runs/`                                             |
+| Queues (sending, claiming, retries, drivers)        | `src/runtime/server/queues/`                                           |
 | The native-mode runtime plugin                      | `src/runtime/server/plugins/native.ts`                                 |
 | Timezone conversion/validation                     | `src/runtime/utils/timezone.ts`                                        |
 | The runtime scheduler plugin (custom mode)          | `src/runtime/plugin.ts`                                                |

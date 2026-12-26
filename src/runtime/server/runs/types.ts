@@ -22,8 +22,9 @@ export type TaskRunStatus =
  *   runner, and also any direct `runTask()` call or Nitro's dev
  *   `/_nitro/tasks/:name` route, which nuxt-task cannot tell apart from a
  *   scheduled fire. Route manual runs through `triggerTask()`.
+ * - `queue`: one attempt of a queue's job. The run is named `queue:<name>`.
  */
-export type TaskTrigger = "schedule" | "manual";
+export type TaskTrigger = "schedule" | "manual" | "queue";
 
 export interface TaskRun {
     /** UUID, or the `runId` given to `triggerTask()`. */
@@ -39,9 +40,15 @@ export interface TaskRun {
     readonly scheduledFor: Date | null;
     readonly startedAt: Date;
     readonly finishedAt: Date | null;
-    /** The current attempt, starting at 1. Retries belong to the same run. */
+    /**
+     * The current attempt, starting at 1. A task's retries belong to the same
+     * run; each attempt of a queue's job is a run of its own.
+     */
     readonly attempt: number;
-    /** Attempts allowed: `maxRetries + 1`, or the retry policy's `maxAttempts`. */
+    /**
+     * Attempts allowed: `maxRetries + 1`, the retry policy's `maxAttempts`,
+     * or the queue's.
+     */
     readonly maxAttempts: number;
     readonly status: TaskRunStatus;
     /**

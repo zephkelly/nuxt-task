@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -151,6 +151,26 @@ describe('built app, native mode, nuxt-task from node_modules', () => {
             name: 'reports:weekly',
             trigger: 'manual',
         }))
+    })
+
+    it('runs a job sent to a queue inside a layer', async () => {
+        const sent = await (await fetch(`${base}/api/invoice`, { method: 'POST' })).json()
+        expect(sent).toEqual({ id: expect.any(String), queues: [{ name: 'send-invoice' }] })
+
+        const finish = await waitFor(async () => {
+            const recorded: any[] = await (await fetch(`${base}/api/runs`)).json()
+            return recorded.find(r => r.hook === 'task:run:finish' && r.name === 'queue:send-invoice')
+        }, 15_000)
+
+        expect(finish).toMatchObject({ trigger: 'queue', status: 'succeeded' })
+    })
+
+    it('keeps a queue\'s file out of the server\'s entry, to be imported on first use', () => {
+        const holding = walk(join(output, 'server'))
+            .filter(f => f.endsWith('.mjs') && !f.includes('node_modules'))
+            .filter(f => /defineQueue\(\s*['"]send-invoice/.test(readFileSync(f, 'utf8')))
+
+        expect(holding.map(f => basename(f))).toEqual(['send-invoice.mjs'])
     })
 
     it('boots without falling back to the other scheduler', () => {

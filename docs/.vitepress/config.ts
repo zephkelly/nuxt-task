@@ -19,6 +19,7 @@ export default defineConfig({
         items: [
           { text: 'Run tracking', link: '/guide/run-tracking' },
           { text: 'Retries', link: '/guide/retries' },
+          { text: 'Queues', link: '/guide/queues' },
         ]
       },
       {

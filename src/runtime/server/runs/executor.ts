@@ -40,6 +40,11 @@ export interface ExecuteTaskRunInput<T> {
      * Its presence marks the run as scheduled.
      */
     scheduled?: { scheduledFor: Date | null };
+    /**
+     * Set only by the queue consumer. The run is then one attempt of a job:
+     * the queue does the retrying, and the run reports the job's own count.
+     */
+    queue?: { attempt: number; maxAttempts: number };
     options: RunExecutionOptions;
     /** Runs once before the first attempt; a throw fails the run, no retry. */
     preflight?: () => void;
@@ -147,6 +152,16 @@ function resolveTrigger(
     input: ExecuteTaskRunInput<unknown>,
     state: RunState
 ): ResolvedTrigger {
+    if (input.queue) {
+        return {
+            trigger: "queue",
+            runId: createRunId(),
+            triggeredBy: undefined,
+            scheduledFor: null,
+            reservation: undefined,
+        };
+    }
+
     // 1. Started by triggerTask(): its reservation travels in async context.
     //    Without AsyncLocalStorage, fall back to the reservation map, which
     //    only triggerTask() writes.
@@ -245,6 +260,7 @@ export async function executeTaskRun<T>(
     const state = getRunState();
     const resolved = resolveTrigger(input, state);
     const policy = resolveRetryPolicy(input.name, input.options, state.retryPolicy);
+    const attemptsAllowed = input.queue ? 1 : attemptsFor(input.options, policy);
 
     let settle!: (outcome: RunOutcome) => void;
     const record = {
@@ -256,8 +272,8 @@ export async function executeTaskRun<T>(
         scheduledFor: resolved.scheduledFor,
         startedAt: new Date(),
         finishedAt: null,
-        attempt: 1,
-        maxAttempts: attemptsFor(input.options, policy),
+        attempt: input.queue?.attempt ?? 1,
+        maxAttempts: input.queue?.maxAttempts ?? attemptsAllowed,
         status: "running",
         meta: {},
         done: new Promise<RunOutcome>((resolve) => {
@@ -303,7 +319,7 @@ export async function executeTaskRun<T>(
         }
 
         for (let attempt = 1; ; attempt++) {
-            record.attempt = attempt;
+            if (!input.queue) record.attempt = attempt;
 
             try {
                 result = await withTimeout(
@@ -315,7 +331,7 @@ export async function executeTaskRun<T>(
             } catch (error) {
                 lastError = error;
 
-                if (attempt >= record.maxAttempts) break;
+                if (attempt >= attemptsAllowed) break;
 
                 if (policy) {
                     if (!shouldRetry(policy, error, { task: input.name, attempt })) break;

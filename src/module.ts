@@ -17,7 +17,11 @@ import {
     RUNTIME_CONFIG_KEY,
 } from "./runtime/config";
 
-import { dedupeTasks, scanTaskDirectories } from "./runtime/utils/scanTasks";
+import {
+    dedupeTasks,
+    nameQueues,
+    scanTaskDirectories,
+} from "./runtime/utils/scanTasks";
 import { extractTaskMetas } from "./runtime/utils/extractTaskMeta";
 import type { TaskMetaInfo } from "./runtime/utils/extractTaskMeta";
 
@@ -45,6 +49,16 @@ export const RUN_API_IMPORTS = [
     "createRetryGate",
     "TaskAlreadyRunningError",
     "TaskNotFoundError",
+] as const;
+
+/** The queue API's exports, auto-imported the same way. */
+export const QUEUE_API_IMPORTS = [
+    "defineQueue",
+    "useQueue",
+    "configureQueues",
+    "wakeQueues",
+    "listQueues",
+    "createPostgresQueueDriver",
 ] as const;
 
 export interface BaseModuleOptions {
@@ -90,6 +104,8 @@ export default defineNuxtModule<ModuleOptions>({
             await setupCustomTasks(moduleOptions, nuxt, resolver);
         }
 
+        setupQueues(nuxt);
+
         if (import.meta.test) {
             console.log(
                 "Skipping custom scheduler plugin in test environment"
@@ -102,6 +118,8 @@ export default defineNuxtModule<ModuleOptions>({
         } else {
             addServerPlugin(resolver.resolve("./runtime/server/plugins/native"));
         }
+
+        addServerPlugin(resolver.resolve("./runtime/server/plugins/queues"));
 
         nuxt.hook("nitro:build:before", () => {
             if (nuxt.options._prepare || nuxt.options._start) {
@@ -164,10 +182,14 @@ async function setupModuleBasics(
     // defineTaskHandler is not auto-imported: import it from
     // "nuxt-task/handler" or "#nuxt-task". The run API is.
     const runApiPath = resolver.resolve("./runtime/server/runs/index");
+    const queueApiPath = resolver.resolve("./runtime/server/queues/index");
 
     if (moduleOptions.autoImports !== false) {
         addServerImports(
             RUN_API_IMPORTS.map((name) => ({ name, from: runApiPath }))
+        );
+        addServerImports(
+            QUEUE_API_IMPORTS.map((name) => ({ name, from: queueApiPath }))
         );
     }
 
@@ -178,6 +200,9 @@ async function setupModuleBasics(
     nuxt.hook("nitro:prepare:types", ({ references }) => {
         references.push({
             path: resolver.resolve("./runtime/server/runs/types"),
+        });
+        references.push({
+            path: resolver.resolve("./runtime/server/queues/types"),
         });
     });
 
@@ -219,6 +244,37 @@ export async function setupExperimentalTasks(moduleOptions: ModuleOptions, nuxt:
 
         await configureNitroTasks(moduleOptions, nitroConfig, nuxt);
     });
+}
+
+/**
+ * Finds the queue files of the app and its layers, in both modes, and
+ * publishes them as `#nuxt-task/queues`.
+ */
+export function setupQueues(nuxt: any) {
+    nuxt.hook("nitro:config", async (nitroConfig: any) => {
+        const dirs = await readableDirs(serverDirs(nuxt, "queues"));
+        const queues = dedupeTasks(nameQueues(await scanTaskDirectories(dirs)), "queue");
+
+        nitroConfig.virtual = nitroConfig.virtual || {};
+        nitroConfig.virtual["#nuxt-task/queues"] = generateQueuesModule(queues);
+    });
+}
+
+/**
+ * Each file is imported when its queue is first used, so a queue's handler
+ * and everything behind it cost nothing at boot.
+ *
+ * @param {Array<{ name: string, path: string }>} queues - The queue files
+ * @returns {string} Source of the `#nuxt-task/queues` virtual module
+ */
+export function generateQueuesModule(
+    queues: Array<{ name: string; path: string }>
+): string {
+    const entries = queues.map(({ name, path }) =>
+        `    ${JSON.stringify(name)}: () => import(${JSON.stringify(path)}),\n`
+    );
+
+    return `export const queueLoaders = {\n${entries.join("")}};\n`;
 }
 
 export async function setupCustomTasks(moduleOptions: ModuleOptions, nuxt: any, resolver: any) {
@@ -302,19 +358,20 @@ export function generateRegistryModule(entries: TaskInfo[]): string {
  * @returns {string[]} Absolute paths, whether or not they exist
  */
 export function resolveTaskDirs(options: ModuleOptions, nuxt: any): string[] {
+    return serverDirs(nuxt, options.tasksDir || "tasks");
+}
+
+/** One directory under each server directory: the app's, then the layers'. */
+function serverDirs(nuxt: any, name: string): string[] {
     const dirs = getLayerDirectories(nuxt).map((layer) =>
-        resolve(layer.server, options.tasksDir || "tasks")
+        resolve(layer.server, name)
     );
 
     return [...new Set(dirs)];
 }
 
-/**
- * Finds every task file of the app and its layers. Most layers have no tasks
- * directory, so only finding none at all is worth a warning.
- */
-async function findTasks(options: ModuleOptions, nuxt: any) {
-    const dirs = resolveTaskDirs(options, nuxt);
+/** Those that exist. Most layers have none, so a missing one says nothing. */
+async function readableDirs(dirs: string[]): Promise<string[]> {
     const readable: string[] = [];
 
     for (const dir of dirs) {
@@ -323,10 +380,21 @@ async function findTasks(options: ModuleOptions, nuxt: any) {
             readable.push(dir);
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-                console.warn(`Cannot read tasks directory ${dir}:`, error);
+                console.warn(`Cannot read directory ${dir}:`, error);
             }
         }
     }
+
+    return readable;
+}
+
+/**
+ * Finds every task file of the app and its layers. Most layers have no tasks
+ * directory, so only finding none at all is worth a warning.
+ */
+async function findTasks(options: ModuleOptions, nuxt: any) {
+    const dirs = resolveTaskDirs(options, nuxt);
+    const readable = await readableDirs(dirs);
 
     if (readable.length === 0) {
         console.warn(
