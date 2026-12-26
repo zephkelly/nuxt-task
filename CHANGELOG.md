@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v1.5.0
+
+[compare changes](https://github.com/zephkelly/nuxt-task/compare/v1.4.0...v1.5.0)
+
+### 🚀 Enhancements
+
+- Job queues, kept in the app's own Postgres ([ad0aa55](https://github.com/zephkelly/nuxt-task/commit/ad0aa55))
+
+### ❤️ Contributors
+
+- Zephkelly <masterevank@gmail.com>
+
 ## v1.4.0
 
 [compare changes](https://github.com/zephkelly/nuxt-task/compare/v1.3.1...v1.4.0)
