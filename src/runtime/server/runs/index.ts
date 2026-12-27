@@ -17,6 +17,7 @@ export { nextRun } from "./schedule";
 export { flushTaskRunHooks } from "./hooks";
 export { configureTaskRetry, retryDeadline, retryDelayMs } from "./retry";
 export { createRetryGate } from "./gate";
+export { configureTaskConcurrency } from "./slots";
 export {
     TaskAlreadyRunningError,
     TaskNotFoundError,
@@ -32,6 +33,7 @@ export type {
     TaskRetryPolicy,
 } from "./retry";
 export type { RetryGate, RetryGateOptions } from "./gate";
+export type { TaskConcurrency } from "./slots";
 export type {
     TaskInfo,
     TaskRun,

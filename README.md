@@ -150,6 +150,21 @@ A task opts out with `options: { retry: false }`. The full behaviour and default
 
 `exclusive` and `catchUp` apply to the custom scheduler. In native (`experimental.tasks`) mode Nitro already refuses to start a task that is still running in the same process, so a task is effectively exclusive per process there; neither option is a distributed lock, so a second replica can still run the same task concurrently.
 
+### Limiting how many run at once
+
+Every task due in a minute starts in that minute. To stop a busy one from taking all your database connections, limit how many scheduled runs work at once:
+
+```ts
+// server/plugins/task-concurrency.ts
+import { configureTaskConcurrency } from 'nuxt-task/runtime'
+
+export default defineNitroPlugin(() => {
+  configureTaskConcurrency({ maxScheduled: 4 })
+})
+```
+
+The others wait their turn, for 30 seconds at most. See [the concurrency guide](./docs/guide/concurrency.md).
+
 ### Nested task directories
 
 Subdirectories under `server/tasks` are discovered recursively. A file at `server/tasks/db/migrate.ts` is a valid task. Its registered name is derived from the path: subdirectories are joined with colons and the file extension is dropped, so `db/migrate.ts` becomes `db:migrate`. Use that derived name when you trigger a task by name.

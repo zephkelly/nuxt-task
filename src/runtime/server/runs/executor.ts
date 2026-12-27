@@ -296,6 +296,7 @@ export async function executeTaskRun<T>(
     let result: T | undefined;
     let lastError: unknown;
     let status: Exclude<TaskRunStatus, "running"> | undefined;
+    let endTurn: (() => void) | undefined;
 
     // Under a policy: the epoch ms after which no new attempt starts.
     const deadline = policy
@@ -317,6 +318,9 @@ export async function executeTaskRun<T>(
         if (policy?.gate?.isOpen && !(await policy.gate.pass(deadline!))) {
             throw new TaskRetryGateTimeoutError(input.name, policy.gate.lastError);
         }
+
+        // Only a run its schedule started: one inside another run would wait on its own parent.
+        if (state.slots && record.trigger === "schedule") endTurn = await state.slots.take();
 
         for (let attempt = 1; ; attempt++) {
             if (!input.queue) record.attempt = attempt;
@@ -371,6 +375,8 @@ export async function executeTaskRun<T>(
     } catch (error) {
         // preflight threw, or the gate held the run past its deadline
         lastError = error;
+    } finally {
+        endTurn?.();
     }
 
     const failed = status === undefined;

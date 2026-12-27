@@ -7,6 +7,7 @@ import type {
     TaskTrigger,
 } from "./types";
 import type { TaskRetryPolicy } from "./retry";
+import type { TaskSlots } from "./slots";
 
 export type RunOutcome =
     | { ok: true; result: unknown }
@@ -73,6 +74,8 @@ export interface RunState {
     warned: Set<string>;
     /** Set by configureTaskRetry(). */
     retryPolicy: TaskRetryPolicy | undefined;
+    /** Set by configureTaskConcurrency(). */
+    slots: TaskSlots | undefined;
 }
 
 // Keyed on globalThis so that `#nuxt-task`, `nuxt-task/handler` and
@@ -103,6 +106,7 @@ function createState(): RunState {
         definitionNames: new WeakMap(),
         warned: new Set(),
         retryPolicy: undefined,
+        slots: undefined,
     };
 }
 

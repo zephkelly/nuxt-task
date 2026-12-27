@@ -47,6 +47,7 @@ export const RUN_API_IMPORTS = [
     "nextRun",
     "configureTaskRetry",
     "createRetryGate",
+    "configureTaskConcurrency",
     "TaskAlreadyRunningError",
     "TaskNotFoundError",
 ] as const;
