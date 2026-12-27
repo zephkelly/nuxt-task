@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v1.6.0
+
+[compare changes](https://github.com/zephkelly/nuxt-task/compare/v1.5.1...v1.6.0)
+
+### 🚀 Enhancements
+
+- Limit how many scheduled runs work at once ([149c6df](https://github.com/zephkelly/nuxt-task/commit/149c6df))
+
+### ❤️ Contributors
+
+- Zephkelly <masterevank@gmail.com>
+
 ## v1.5.1
 
 [compare changes](https://github.com/zephkelly/nuxt-task/compare/v1.5.0...v1.5.1)
